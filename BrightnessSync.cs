@@ -123,6 +123,28 @@ class PowerWindow : NativeWindow
 
 class App : ApplicationContext
 {
+    [DllImport("user32.dll")]
+    static extern bool SetProcessDPIAware();
+
+    Flyout flyout;
+
+    void ToggleFlyout()
+    {
+        if (flyout.Visible || flyout.JustHidden) { flyout.Hide(); return; }
+        int current = ReadCurrent();
+        if (current >= 0) level = current;
+        flyout.SetValue(level < 0 ? 50 : level);
+        flyout.ShowNearTray();
+    }
+
+    // Moving the tray slider is a direct request, so it works even when sync is unticked.
+    void OnSlider(int pct)
+    {
+        level = pct;
+        Interlocked.Exchange(ref pending, pct);
+        signal.Set();
+    }
+
     static void Log(string s)
     {
         try { System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "BrightnessSync.log"),
@@ -139,6 +161,7 @@ class App : ApplicationContext
         if (level < 0) level = 50;
         level = Math.Max(0, Math.Min(100, level + dir * Step));
         Request("key", level);
+        if (flyout.Visible) flyout.SetValue(level);
     }
 
     // Current brightness (%) of the first DDC-capable monitor, or -1.
@@ -190,6 +213,7 @@ class App : ApplicationContext
         using (new Mutex(true, "BrightnessSync.SingleInstance", out created))
         {
             if (!created) return;
+            SetProcessDPIAware();
             Application.EnableVisualStyles();
             Application.Run(new App());
         }
@@ -214,6 +238,8 @@ class App : ApplicationContext
         tray.Icon = MakeIcon();
         tray.Text = "Brightness Sync";
         tray.ContextMenuStrip = menu;
+        flyout = new Flyout(OnSlider);
+        tray.MouseClick += delegate(object o, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ToggleFlyout(); };
         tray.Visible = true;
 
         var worker = new Thread(Worker);
